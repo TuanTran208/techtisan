@@ -1,0 +1,1 @@
+"""API package: the central FastAPI service."""

@@ -1,0 +1,25 @@
+[project]
+name = "techtisan"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    # --- Core RAG engine (phase 1) ---
+    "llama-index>=0.14.16",
+    "llama-index-llms-openai>=0.6.26",
+    "llama-index-embeddings-openai>=0.5.0",
+    "openai>=2.45.0",
+    "pymupdf>=1.24.0",            # better PDF text/table extraction
+    # --- API service ---
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "python-dotenv>=1.0.0",
+    "requests>=2.32.0",          # thin clients (web/maya/unreal) call the API
+    # --- Web frontend ---
+    "streamlit>=1.50.0",
+    "pyside6>=6.10.3",
+    # --- Phase 2 (actions via MCP / orchestration): kept, currently unused ---
+    "langchain>=0.3.30",
+    "langchain-community>=0.3.31",
+]
