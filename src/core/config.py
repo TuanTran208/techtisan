@@ -45,6 +45,14 @@ class Config:
     # --- Retrieval ---
     SIMILARITY_TOP_K: int = int(os.environ.get("TECHTISAN_TOP_K", "3"))
 
+    # --- Conversation memory (used when a client sends prior turns to /ask) ---
+    CHAT_MODE: str = os.environ.get(
+        "TECHTISAN_CHAT_MODE", "condense_plus_context"
+    )
+    MEMORY_TOKEN_LIMIT: int = int(
+        os.environ.get("TECHTISAN_MEMORY_TOKEN_LIMIT", "3000")
+    )
+
     # --- API service URL (used by thin clients: web/maya/unreal) ---
     API_URL: str = os.environ.get("TECHTISAN_API_URL", "http://localhost:8000")
 

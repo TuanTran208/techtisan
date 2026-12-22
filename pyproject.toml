@@ -3,7 +3,7 @@ name = "techtisan"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     # --- Core RAG engine (phase 1) ---
     "llama-index>=0.14.16",
@@ -17,9 +17,19 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "requests>=2.32.0",          # thin clients (web/maya/unreal) call the API
     # --- Web frontend ---
-    "streamlit>=1.50.0",
+    "chainlit>=2.3.0",          # ChatGPT-style web chat client
     "pyside6>=6.10.3",
     # --- Phase 2 (actions via MCP / orchestration): kept, currently unused ---
     "langchain>=0.3.30",
     "langchain-community>=0.3.31",
+    "rich>=15.0.0",
+    "prompt-toolkit>=3.0.52",
+    "llama-index-llms-lmstudio>=0.4.1",
+    "llama-index-embeddings-openai-like>=0.2.2",
+    "fastmcp>=3.4.7",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
 ]

@@ -4,6 +4,10 @@ Reference snippet an artist pastes into Maya's Script Editor (Python tab). It on
 uses ``urllib`` from the standard library, so nothing needs to be installed inside
 Maya. It POSTs a question to the central service and prints the answer + citations.
 
+The Maya Python session stays alive, so this keeps a module-level conversation
+history and sends it with each question — follow-up questions remember context.
+Call ``reset()`` to start a fresh topic.
+
 Set the service URL with the TECHTISAN_API_URL env var if it isn't localhost:8000.
 """
 import json
@@ -12,10 +16,21 @@ import urllib.request
 
 API_URL = os.environ.get("TECHTISAN_API_URL", "http://localhost:8000")
 
+# Conversation history for this session (client-side memory).
+_history = []
+
+
+def reset():
+    """Clear the conversation history and start a fresh topic."""
+    _history.clear()
+
 
 def ask(query):
-    """Ask the techtisan service a question; returns the parsed response dict."""
-    data = json.dumps({"query": query}).encode("utf-8")
+    """Ask the techtisan service a question; returns the parsed response dict.
+
+    Sends the running conversation history so answers remember context.
+    """
+    data = json.dumps({"query": query, "history": _history}).encode("utf-8")
     req = urllib.request.Request(
         f"{API_URL}/ask",
         data=data,
@@ -23,7 +38,11 @@ def ask(query):
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        result = json.loads(resp.read().decode("utf-8"))
+    # Record the turn so the next question carries context.
+    _history.append({"role": "user", "content": query})
+    _history.append({"role": "assistant", "content": result.get("answer", "")})
+    return result
 
 
 def print_answer(query):

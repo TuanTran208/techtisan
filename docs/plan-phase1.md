@@ -38,7 +38,7 @@ Web/Maya/Unreal are thin HTTP clients — no heavy libs inside the DCCs. Index l
                               │  Core Engine        │  src/core/engine.py
                               │  (LlamaIndex)       │  (refactor of LlamaIndexEngine)
                               └─────────┬───────────┘
-                              docs: src/doc/*  index: src/storage/
+                              docs: src/doc/*  index: src/storage/``
 ```
 
 ---
@@ -101,7 +101,7 @@ src/
   - Keep `format_inline_citations()` — wire it to real data.
 
 ### Step 5 — Maya & Unreal thin clients
-- ~20-line scripts using `requests`/`urllib` to POST to the service and print the answer +
+- ~20-line scripts using `requests`/`urllib` to POST to the service and print the answ``er +
   citations. Reference snippets artists paste into Maya's script editor / Unreal's Python
   console. No heavy deps in the DCC.
 

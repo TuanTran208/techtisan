@@ -39,7 +39,7 @@ def health() -> HealthResponse:
 
 @app.post("/ask", response_model=AnswerResponse)
 def ask(request: AskRequest) -> AnswerResponse:
-    result = get_engine().ask(request.query)
+    result = get_engine().ask(request.query, history=request.history)
     return AnswerResponse(**result)
 
 

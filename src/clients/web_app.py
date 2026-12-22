@@ -1,19 +1,25 @@
-"""Streamlit thin client for techtisan.
+"""Chainlit thin client for techtisan.
 
-Calls the central FastAPI service over HTTP — it does **not** import the engine or
-any heavy libs. This is the phase-1 replacement for ``src/ui/app.py``.
+A ChatGPT-style chat over the central FastAPI service. It talks to the service
+over HTTP only — it does **not** import the engine or any heavy libs. Conversation
+memory lives here (client-side): the per-session message history is sent to the API
+on each turn via the optional ``history`` field on ``/ask``.
 
 Run with::
 
-    uv run streamlit run src/clients/web_app.py
+    uv run chainlit run src/clients/web_app.py -w
+
+Slash commands (one-shot, not added to chat memory):
+    /summarize [doc|all]
+    /checklist <task>
 """
 import os
 import re
 import sys
 from pathlib import Path
 
+import chainlit as cl
 import requests
-import streamlit as st
 
 # Reuse the shared config for the API URL (config-driven, no magic constants).
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -37,7 +43,7 @@ def format_inline_citations(text: str, citations: list) -> str:
     def match_replacer(match):
         idx = int(match.group(1)) - 1
         if 0 <= idx < len(citations):
-            source_name = citations[idx].get("source_file", "Unknown Guide")
+            source_name = citations[idx].get("line_range", "Unknown Guide")
             return f" `[{source_name}]`"
         return match.group(0)
 
@@ -51,66 +57,89 @@ def call_api(path: str, payload: dict) -> dict:
     return resp.json()
 
 
-def render_answer(response: dict) -> None:
-    """Render an answer + its real citations."""
+def _citation_elements(citations: list) -> list:
+    """Build side-panel source elements from an answer's citations."""
+    elements = []
+    for cite in citations:
+        source_name = cite.get("source_file", "Unknown")
+        snippet = cite.get("snippet", "")
+        if snippet:
+            elements.append(
+                cl.Text(name=source_name, content=snippet, display="side")
+            )
+    return elements
+
+
+async def _send_answer(response: dict) -> None:
+    """Render an answer + its real citations as a Chainlit message."""
     answer = response.get("answer", "")
     citations = response.get("citations", [])
-
-    st.subheader("Assistant Answer")
-    # Gate on real data (presence of citations), not a brittle engine-name string.
+    content = format_inline_citations(answer, citations)
+    elements = _citation_elements(citations)
     if citations:
-        st.markdown(format_inline_citations(answer, citations))
-        with st.expander("View sources"):
-            for cite in citations:
-                st.caption(f"📄 **{cite.get('source_file', 'Unknown')}**")
-                snippet = cite.get("snippet")
-                if snippet:
-                    st.caption(f"> {snippet}")
-    else:
-        st.markdown(answer)
+        names = ", ".join(c.get("source_file", "Unknown") for c in citations)
+        content += f"\n\n**📖 Sources:** {names}"
+    await cl.Message(content=content, elements=elements).send()
 
 
-# --- UI Layout ---
-st.set_page_config(page_title="Pipeline Assistant", layout="wide")
-st.title("🎨 Production Pipeline Assistant")
-st.caption("Ask questions about pipeline tools, guidelines, or setup procedures.")
-st.caption(f"Service: {API_URL}")
+@cl.on_chat_start
+async def on_chat_start() -> None:
+    cl.user_session.set("history", [])
+    await cl.Message(
+        content=(
+            "👋 **Production Pipeline Assistant**\n\n"
+            "Ask me anything about the pipeline docs — I remember the conversation, "
+            "and every answer cites its sources.\n\n"
+            "You can also use:\n"
+            "- `/summarize [doc|all]` — summarize a guide (or everything)\n"
+            "- `/checklist <task>` — a pre-publish checklist for a task"
+        )
+    ).send()
 
-tab_ask, tab_summarize, tab_checklist = st.tabs(["Ask", "Summarize", "Checklist"])
 
-with tab_ask:
-    user_query = st.text_input(
-        "How can I help you with the pipeline today?",
-        placeholder="e.g., What are the naming conventions for FBX exports?",
-    )
-    if st.button("Submit Query", type="primary", key="ask_btn") and user_query:
-        with st.spinner("Querying documentation..."):
-            try:
-                render_answer(call_api("/ask", {"query": user_query}))
-            except requests.RequestException as exc:
-                st.error(f"Could not reach the service at {API_URL}: {exc}")
+@cl.on_message
+async def on_message(message: cl.Message) -> None:
+    text = (message.content or "").strip()
 
-with tab_summarize:
-    doc = st.text_input(
-        "Document to summarize (or 'all')",
-        value="all",
-        placeholder="e.g., anim-rigging-rules.md",
-    )
-    if st.button("Summarize", type="primary", key="sum_btn"):
-        with st.spinner("Summarizing..."):
-            try:
-                render_answer(call_api("/summarize", {"doc": doc or "all"}))
-            except requests.RequestException as exc:
-                st.error(f"Could not reach the service at {API_URL}: {exc}")
+    # --- Slash commands: one-shot, not part of the conversation memory. ---
+    if text.startswith("/summarize"):
+        doc = text[len("/summarize"):].strip() or "all"
+        try:
+            await _send_answer(call_api("/summarize", {"doc": doc}))
+        except requests.RequestException as exc:
+            await cl.Message(
+                content=f"⚠️ Could not reach the service at {API_URL}: {exc}"
+            ).send()
+        return
 
-with tab_checklist:
-    task = st.text_input(
-        "What are you about to do?",
-        placeholder="e.g., publish a scene",
-    )
-    if st.button("Build checklist", type="primary", key="chk_btn") and task:
-        with st.spinner("Building checklist..."):
-            try:
-                render_answer(call_api("/checklist", {"task": task}))
-            except requests.RequestException as exc:
-                st.error(f"Could not reach the service at {API_URL}: {exc}")
+    if text.startswith("/checklist"):
+        task = text[len("/checklist"):].strip()
+        if not task:
+            await cl.Message(
+                content="Usage: `/checklist <what you're about to do>`"
+            ).send()
+            return
+        try:
+            await _send_answer(call_api("/checklist", {"task": task}))
+        except requests.RequestException as exc:
+            await cl.Message(
+                content=f"⚠️ Could not reach the service at {API_URL}: {exc}"
+            ).send()
+        return
+
+    # --- Conversational Ask, with client-side memory. ---
+    history = cl.user_session.get("history") or []
+    try:
+        response = call_api("/ask", {"query": text, "history": history})
+    except requests.RequestException as exc:
+        await cl.Message(
+            content=f"⚠️ Could not reach the service at {API_URL}: {exc}"
+        ).send()
+        return
+
+    await _send_answer(response)
+
+    # Record the turn so the next question carries context.
+    history.append({"role": "user", "content": text})
+    history.append({"role": "assistant", "content": response.get("answer", "")})
+    cl.user_session.set("history", history)

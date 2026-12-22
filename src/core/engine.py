@@ -23,8 +23,13 @@ from llama_index.core import (
     VectorStoreIndex,
     load_index_from_storage,
 )
+from llama_index.core.llms import ChatMessage, MessageRole
+from llama_index.core.memory import ChatMemoryBuffer
 from llama_index.embeddings.openai import OpenAIEmbedding
 from llama_index.llms.openai import OpenAI as LlamaOpenAI
+from llama_index.llms.lmstudio import LMStudio
+from llama_index.embeddings.openai_like import OpenAILikeEmbedding
+
 
 from .config import config
 
@@ -53,15 +58,26 @@ class DocEngine:
         config.require_api_key()
 
         # Point LlamaIndex at the configured LLM + embedding endpoint.
-        Settings.llm = LlamaOpenAI(
-            api_key=config.API_KEY,
+        # Settings.llm = LlamaOpenAI(
+        #     api_key=config.API_KEY,
+        #     api_base=config.OPENAI_BASE_URL,
+        #     model=config.LLM_MODEL,
+        # )
+        # Settings.embed_model = OpenAIEmbedding(
+        #     api_key=config.API_KEY,
+        #     api_base=config.OPENAI_BASE_URL,
+        #     model=config.EMBED_MODEL,
+        # )
+        Settings.llm = LMStudio(
+                api_key=config.API_KEY,
+                base_url=config.OPENAI_BASE_URL,
+                model_name=config.LLM_MODEL
+            )
+        Settings.embed_model = OpenAILikeEmbedding(
             api_base=config.OPENAI_BASE_URL,
-            model=config.LLM_MODEL,
-        )
-        Settings.embed_model = OpenAIEmbedding(
             api_key=config.API_KEY,
-            api_base=config.OPENAI_BASE_URL,
-            model=config.EMBED_MODEL,
+            model_name=config.EMBED_MODEL,
+            dimensions = 768
         )
 
         self.doc_dir = config.DOC_DIR
@@ -99,6 +115,7 @@ class DocEngine:
         """Extract real citations (source file + evidence snippet) from a response."""
         citations: List[Dict[str, str]] = []
         for node in getattr(response, "source_nodes", []):
+            print("TroubleShoot", node)
             file_name = node.metadata.get("file_name", "Unknown File")
             snippet = _make_snippet(node.get_content())
             # One badge per file; keep the first (highest-scoring) snippet.
@@ -106,12 +123,55 @@ class DocEngine:
                 citations.append({"source_file": file_name, "snippet": snippet})
         return citations
 
+    @staticmethod
+    def _build_memory(history: List[Any]) -> ChatMemoryBuffer:
+        """Seed a fresh memory buffer from client-supplied prior conversation turns.
+
+        ``history`` items may be Pydantic ``ChatTurn`` models or plain dicts with
+        ``role``/``content`` keys. Anything other than an ``assistant`` turn is
+        treated as a user turn.
+        """
+        memory = ChatMemoryBuffer.from_defaults(
+            token_limit=config.MEMORY_TOKEN_LIMIT
+        )
+        messages: List[ChatMessage] = []
+        for turn in history:
+            role = getattr(turn, "role", None)
+            content = getattr(turn, "content", None)
+            if role is None and isinstance(turn, dict):
+                role = turn.get("role")
+                content = turn.get("content")
+            msg_role = (
+                MessageRole.ASSISTANT
+                if str(role).lower() == "assistant"
+                else MessageRole.USER
+            )
+            messages.append(ChatMessage(role=msg_role, content=content or ""))
+        if messages:
+            memory.set(messages)
+        return memory
+
     # --- public API --------------------------------------------------------
 
-    def ask(self, query: str) -> Dict[str, Any]:
-        """Answer a question from the docs, returning the answer plus real citations."""
-        print(f"\n[DocEngine] ask: {query!r}")
-        response = self.query_engine.query(query)
+    def ask(self, query: str, history: Optional[List[Any]] = None) -> Dict[str, Any]:
+        """Answer a question from the docs, returning the answer plus real citations.
+
+        With no ``history`` this is a stateless one-shot query (the behavior the
+        Maya/Unreal clients rely on). When ``history`` is supplied, a chat engine is
+        built per request — seeded with those prior turns — so the answer is aware of
+        the conversation. The engine itself keeps no per-user state.
+        """
+        print(f"\n[DocEngine] ask: {query!r} (history turns: {len(history or [])})")
+        if not history:
+            response = self.query_engine.query(query)
+            print(response)
+        else:
+            chat_engine = self.index.as_chat_engine(
+                chat_mode=config.CHAT_MODE,
+                memory=self._build_memory(history),
+                similarity_top_k=config.SIMILARITY_TOP_K,
+            )
+            response = chat_engine.chat(query)
         return {
             "answer": str(response),
             "citations": self._citations_from_response(response),

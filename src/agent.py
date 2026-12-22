@@ -3,14 +3,18 @@ import json
 from typing import Dict, Any, List
 from openai import OpenAI
 from llama_index.embeddings.openai import OpenAIEmbedding
+from llama_index.core.node_parser import SentenceWindowNodeParser
+
+from llama_index.core.postprocessor import MetadataReplacementPostProcessor
+
 os.environ["OPENAI_BASE_URL"] = "https://mlaas.virtuosgames.com/proxy/openai/v1"
 os.environ["MLASS_API_KEY"] = "_--96zRtD3sNygyP7JhHZCN14tbJ_n10DHot5XLqLhM"
 
 # Initialize your OpenAI client (or any local LLM provider like Ollama/vLLM)
 #  = OpenAI(api_key=os.environ.get("OPENAI_API_KEY", "your-api-key-here"))
 client = OpenAI(
-    base_url=os.environ["OPENAI_BASE_URL"], # Leave this blank to query OpenAI servers.
-    api_key=os.environ["MLASS_API_KEY"], # Switch to the API key for the server you're targeting.
+    base_url=os.environ["OPENAI_BASE_URL"],  # Leave this blank to query OpenAI servers.
+    api_key=os.environ["MLASS_API_KEY"],  # Switch to the API key for the server you're targeting.
 )
 doc_dir = os.path.join(os.path.dirname(__file__), "doc")
 persist_dir = os.path.join(os.path.dirname(__file__), "storage")
@@ -60,9 +64,18 @@ class LlamaIndexEngine:
             print(f"[System] Building new index from {self.doc_dir}. This may take a moment...")
             # Read all files in the doc folder
             documents = SimpleDirectoryReader(self.doc_dir, recursive=True).load_data()
+            node_parser = SentenceWindowNodeParser.from_defaults(
+                window_size=3,  # LLM reads 3 sentences before/after for context
+                window_metadata_key="window",
+                original_text_metadata_key="original_sentence"
+            )
 
+            # 2. Build index with these sentence nodes
+            nodes = node_parser.get_nodes_from_documents(documents)
             # Create the vector database
+            self.index = VectorStoreIndex(nodes)
             self.index = VectorStoreIndex.from_documents(documents)
+
 
             # Save it to disk so we don't have to rebuild it next time
             self.index.storage_context.persist(persist_dir=self.persist_dir)
@@ -87,12 +100,13 @@ class LlamaIndexEngine:
         for node in response.source_nodes:
             # SimpleDirectoryReader automatically tags chunks with their source file name
             file_name = node.metadata.get("file_name", "Unknown File")
-
+            print(f"\nSource (Score: {node.score:.3f}):")
+            print(node.node.get_content())
             # Avoid duplicate citation badges for the same file
             if not any(c['source_file'] == file_name for c in real_citations):
                 real_citations.append({
                     "source_file": file_name,
-                    "line_range": "Retrieved Context"  # Placeholder, as exact line mapping is complex
+                    "line_range": node.node.get_content()  # Placeholder, as exact line mapping is complex
                 })
 
         return {
@@ -101,10 +115,10 @@ class LlamaIndexEngine:
             "citations": real_citations
         }
 
+
 class LangChainEngine:
     def __init__(self):
         print("[System] Initialized LangChain/LangGraph Tool Execution Engine.")
-
 
     def handle(self, query: str) -> Dict[str, Any]:
         """Handles action-oriented queries, workflow scripting, and system tasks."""

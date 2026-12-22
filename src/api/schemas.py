@@ -27,8 +27,22 @@ class AnswerResponse(BaseModel):
     # Phase-2 room: an optional action/tool-call result can be added here later.
 
 
+class ChatTurn(BaseModel):
+    """A single prior conversation turn, supplied by the client for context."""
+
+    role: str = Field(..., description="'user' or 'assistant'.")
+    content: str = Field(..., description="The text of that turn.")
+
+
 class AskRequest(BaseModel):
     query: str = Field(..., description="The artist's question.")
+    history: List[ChatTurn] = Field(
+        default_factory=list,
+        description=(
+            "Prior conversation turns for context (optional). Omit for one-shot "
+            "behavior — Maya/Unreal callers leave this empty."
+        ),
+    )
 
 
 class SummarizeRequest(BaseModel):
